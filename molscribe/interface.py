@@ -144,6 +144,57 @@ class MolScribe:
             outputs.append(pred_dict)
         return outputs
 
+    def convert_graph_to_output(self, predictions, input_images, return_confidence=False, return_atoms_bonds=False):
+        """Convert model graph predictions to SMILES/molfile output.
+
+        This method is called by OpenChemIE's utils.py for R-group resolution.
+
+        Args:
+            predictions: List of graph dicts with 'chartok_coords' and 'edges' keys.
+            input_images: List of corresponding input images.
+            return_confidence: Whether to include confidence scores.
+            return_atoms_bonds: Whether to include atom/bond details.
+
+        Returns:
+            List of dicts with 'smiles' and 'molfile' keys.
+        """
+        node_coords = [pred['chartok_coords']['coords'] for pred in predictions]
+        node_symbols = [pred['chartok_coords']['symbols'] for pred in predictions]
+        edges = [pred['edges'] for pred in predictions]
+
+        smiles_list, molblock_list, r_success = convert_graph_to_smiles(
+            node_coords, node_symbols, edges, images=input_images, num_workers=self.num_workers)
+
+        outputs = []
+        for smiles, molblock, pred in zip(smiles_list, molblock_list, predictions):
+            pred_dict = {"smiles": smiles, "molfile": molblock}
+            if return_confidence:
+                pred_dict["confidence"] = pred["overall_score"]
+            if return_atoms_bonds:
+                coords = pred['chartok_coords']['coords']
+                symbols = pred['chartok_coords']['symbols']
+                atom_list = []
+                for i, (symbol, coord) in enumerate(zip(symbols, coords)):
+                    atom_dict = {"atom_symbol": symbol, "x": coord[0], "y": coord[1]}
+                    if return_confidence:
+                        atom_dict["confidence"] = pred['chartok_coords']['atom_scores'][i]
+                    atom_list.append(atom_dict)
+                pred_dict["atoms"] = atom_list
+                bond_list = []
+                num_atoms = len(symbols)
+                for i in range(num_atoms-1):
+                    for j in range(i+1, num_atoms):
+                        bond_type_int = pred['edges'][i][j]
+                        if bond_type_int != 0:
+                            bond_type_str = BOND_TYPES[bond_type_int]
+                            bond_dict = {"bond_type": bond_type_str, "endpoint_atoms": (i, j)}
+                            if return_confidence:
+                                bond_dict["confidence"] = pred["edge_scores"][i][j]
+                            bond_list.append(bond_dict)
+                pred_dict["bonds"] = bond_list
+            outputs.append(pred_dict)
+        return outputs
+
     def predict_image(self, image, return_atoms_bonds=False, return_confidence=False):
         return self.predict_images([
             image], return_atoms_bonds=return_atoms_bonds, return_confidence=return_confidence)[0]
